@@ -488,6 +488,145 @@
   background: rgba(255, 255, 255, 0.11);
 }
 
+/* Code-driven part highlight badge ---------------------------------------- */
+
+.viewer-focus-badge {
+  position: absolute;
+  z-index: 5;
+  top: 66px;
+  left: 14px;
+  max-width: calc(100% - 28px);
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(201, 242, 107, 0.26);
+  background: linear-gradient(180deg, rgba(24, 29, 22, 0.9), rgba(13, 16, 13, 0.86));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: fade-up 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.viewer-stage.has-anim .viewer-focus-badge {
+  top: 112px;
+}
+
+.focus-badge-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: focus-badge-blink 1.7s ease-in-out infinite;
+}
+
+@keyframes focus-badge-blink {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 10px rgba(201, 242, 107, 0.85);
+  }
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 3px rgba(201, 242, 107, 0.35);
+  }
+}
+
+.focus-badge-copy {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.focus-badge-kicker {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: #bfe36a;
+  white-space: nowrap;
+}
+
+.focus-badge-label {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f1f7e5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-badge-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid rgba(201, 242, 107, 0.16);
+  background: rgba(201, 242, 107, 0.08);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: #c3e67c;
+  white-space: nowrap;
+}
+
+.focus-badge-btn {
+  flex: none;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: #dcff9a;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.focus-badge-btn:hover {
+  background: rgba(201, 242, 107, 0.2);
+  color: #fff;
+}
+
+.focus-badge-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: #98a2af;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.focus-badge-close:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.focus-badge-btn:focus-visible,
+.focus-badge-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* Animation bar ------------------------------------------------------------ */
 
 .anim-bar {

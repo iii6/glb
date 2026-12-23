@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, MousePointerClick, X } from 'lucide-react';
 import { CodeBlock } from './CodeBlock';
 import { OverviewPanel } from './OverviewPanel';
 import { copyText, downloadTextFile } from '../lib/browser';
 import { formatBytes, formatReport } from '../lib/glb';
 import { safeFileBase } from '../lib/codegen';
+import type { InspectTarget, JsonLineIndex } from '../lib/inspect';
 import type { LoadedModel } from '../types';
 
 type TabId = 'json' | 'three' | 'overview';
@@ -27,9 +28,22 @@ interface OutputInfo {
 
 interface CodePanelProps {
   model: LoadedModel;
+  jsonIndex: JsonLineIndex;
+  selectedTarget: InspectTarget | null;
+  /** Number of model primitives matched by the selected target. */
+  highlightCount: number;
+  onSelectTarget: (target: InspectTarget) => void;
+  onClearTarget: () => void;
 }
 
-export function CodePanel({ model }: CodePanelProps) {
+export function CodePanel({
+  model,
+  jsonIndex,
+  selectedTarget,
+  highlightCount,
+  onSelectTarget,
+  onClearTarget,
+}: CodePanelProps) {
   const { parsed, threeCode, fileName } = model;
   const [tab, setTab] = useState<TabId>('json');
   const [copyState, setCopyState] = useState<CopyState>('idle');
@@ -173,6 +187,38 @@ export function CodePanel({ model }: CodePanelProps) {
         <span className="filebar-meta">{current.meta}</span>
       </div>
 
+      {tab === 'json' && (
+        <div className={`inspect-bar ${selectedTarget ? 'has-target' : ''}`} aria-live="polite">
+          {selectedTarget ? (
+            <>
+              <span className="inspect-bar-live" aria-hidden="true" />
+              <span className="inspect-bar-label">
+                正在高亮 <strong>{selectedTarget.label}</strong>
+                <span className="inspect-bar-count">
+                  {highlightCount > 0 ? `${highlightCount} 个图元` : '未关联可见网格'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="inspect-bar-clear"
+                onClick={onClearTarget}
+                title="清除高亮（Esc）"
+              >
+                <X size={12} strokeWidth={2.2} />
+                <span>清除</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <MousePointerClick size={13} strokeWidth={1.9} aria-hidden="true" />
+              <span className="inspect-bar-label">
+                点击任意 JSON 条目，在左侧 3D 模型中高亮对应部件
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       <div
         className="code-content"
         id="code-view-panel"
@@ -187,6 +233,9 @@ export function CodePanel({ model }: CodePanelProps) {
             code={current.text}
             language={current.language}
             label={current.tabLabel}
+            lineIndex={tab === 'json' ? jsonIndex : undefined}
+            selectedTarget={tab === 'json' ? selectedTarget : null}
+            onSelectTarget={tab === 'json' ? onSelectTarget : undefined}
           />
         )}
       </div>

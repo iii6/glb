@@ -315,6 +315,19 @@
     padding: 4px 8px 4px 4px;
   }
 
+  .viewer-focus-badge {
+    top: 54px;
+    left: 10px;
+    max-width: calc(100% - 20px);
+    height: 36px;
+    gap: 7px;
+    padding: 0 5px 0 10px;
+  }
+
+  .viewer-stage.has-anim .viewer-focus-badge {
+    top: 98px;
+  }
+
   .anim-label {
     display: none;
   }
@@ -426,6 +439,11 @@
     font-size: 9.5px;
   }
 
+  .inspect-bar {
+    padding: 6px 12px;
+    font-size: 10.5px;
+  }
+
   .code-pre {
     font-size: 11.5px;
     line-height: 20px;
@@ -478,6 +496,24 @@
 @media (max-width: 520px) {
   .filebar-meta {
     display: none;
+  }
+
+  .focus-badge-count {
+    display: none;
+  }
+
+  .focus-badge-btn {
+    width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .focus-badge-btn span {
+    display: none;
+  }
+
+  .inspect-bar-label strong {
+    max-width: 100%;
   }
 
   .sample-go {

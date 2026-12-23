@@ -10,6 +10,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   AlertTriangle,
   ChevronDown,
+  Crosshair,
   Cuboid,
   Grid3X3,
   Maximize2,
@@ -19,12 +20,17 @@ import {
   Play,
   RefreshCcw,
   RotateCw,
+  X,
 } from 'lucide-react';
 import { formatNumber } from '../lib/glb';
 import type { LoadedModel } from '../types';
 
 interface ModelViewerProps {
   model: LoadedModel;
+  /** glTF primitive keys (`"meshIndex:primitiveIndex"`) to spotlight. */
+  highlightKeys?: Set<string>;
+  highlightLabel?: string | null;
+  onClearHighlight?: () => void;
 }
 
 type ViewerStatus = 'loading' | 'ready' | 'error';
@@ -32,6 +38,143 @@ type ViewerStatus = 'loading' | 'ready' | 'error';
 interface ClipInfo {
   name: string;
   duration: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Code → 3D part highlighting                                                */
+/* -------------------------------------------------------------------------- */
+
+const HIGHLIGHT_COLOR = 0xc9f26b;
+const DIM_FACTOR = 0.22;
+const EMPTY_HIGHLIGHT_KEYS = new Set<string>();
+
+type MaterialSlot = THREE.Material | THREE.Material[];
+type PulsingMaterial = THREE.Material & { emissive: THREE.Color; emissiveIntensity: number };
+
+interface MeshEntry {
+  mesh: THREE.Mesh;
+  key: string;
+  original: MaterialSlot;
+}
+
+interface HighlightOverlay {
+  parent: THREE.Object3D;
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+}
+
+interface HighlightState {
+  entries: MeshEntry[];
+  overlays: HighlightOverlay[];
+  cloneMaterials: THREE.Material[];
+  pulseMaterials: PulsingMaterial[];
+  pulseOverlays: THREE.MeshBasicMaterial[];
+  targetMeshes: THREE.Mesh[];
+  active: boolean;
+  matched: number;
+}
+
+function createHighlightState(entries: MeshEntry[]): HighlightState {
+  return {
+    entries,
+    overlays: [],
+    cloneMaterials: [],
+    pulseMaterials: [],
+    pulseOverlays: [],
+    targetMeshes: [],
+    active: false,
+    matched: 0,
+  };
+}
+
+function clearHighlightState(state: HighlightState): void {
+  for (const entry of state.entries) entry.mesh.material = entry.original;
+  for (const overlay of state.overlays) {
+    overlay.parent.remove(overlay.mesh);
+    overlay.material.dispose();
+  }
+  for (const material of state.cloneMaterials) material.dispose();
+  state.overlays = [];
+  state.cloneMaterials = [];
+  state.pulseMaterials = [];
+  state.pulseOverlays = [];
+  state.targetMeshes = [];
+  state.active = false;
+  state.matched = 0;
+}
+
+function cloneMaterialForHighlight(source: THREE.Material, target: boolean, state: HighlightState): THREE.Material {
+  const clone = source.clone();
+  state.cloneMaterials.push(clone);
+  const tintable = clone as THREE.Material & {
+    color?: THREE.Color;
+    emissive?: THREE.Color;
+    emissiveIntensity?: number;
+    envMapIntensity?: number;
+  };
+
+  if (target) {
+    if (tintable.emissive && tintable.emissive.isColor) {
+      tintable.emissive.setHex(HIGHLIGHT_COLOR);
+      tintable.emissiveIntensity = 0.9;
+      state.pulseMaterials.push(tintable as unknown as PulsingMaterial);
+    }
+  } else {
+    // Push untouched parts into the background so the selected part pops.
+    if (tintable.color?.isColor) tintable.color.multiplyScalar(DIM_FACTOR);
+    if (tintable.emissive?.isColor) tintable.emissive.multiplyScalar(0.15);
+    if (typeof tintable.envMapIntensity === 'number') tintable.envMapIntensity *= 0.55;
+  }
+
+  return clone;
+}
+
+function applyHighlight(state: HighlightState, keys: Set<string>, wireframeEnabled: boolean): number {
+  clearHighlightState(state);
+  if (keys.size === 0) return 0;
+
+  const targets = state.entries.filter((entry) => keys.has(entry.key));
+  if (targets.length === 0) return 0;
+  const targetSet = new Set(targets);
+
+  for (const entry of state.entries) {
+    const target = targetSet.has(entry);
+    entry.mesh.material = Array.isArray(entry.original)
+      ? entry.original.map((material) => cloneMaterialForHighlight(material, target, state))
+      : cloneMaterialForHighlight(entry.original, target, state);
+
+    if (!target) continue;
+    state.targetMeshes.push(entry.mesh);
+
+    // A light wireframe shell makes the silhouette readable even for unlit materials.
+    const skinned = entry.mesh as THREE.Mesh & { isSkinnedMesh?: boolean };
+    const hasMorphs = (entry.mesh.morphTargetInfluences?.length ?? 0) > 0;
+    if (wireframeEnabled || skinned.isSkinnedMesh || hasMorphs) continue;
+
+    const overlayMaterial = new THREE.MeshBasicMaterial({
+      color: HIGHLIGHT_COLOR,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const overlay = new THREE.Mesh(entry.mesh.geometry, overlayMaterial);
+    overlay.name = 'glb-highlight-overlay';
+    overlay.renderOrder = 10;
+    overlay.castShadow = false;
+    overlay.receiveShadow = false;
+    overlay.frustumCulled = entry.mesh.frustumCulled;
+    overlay.raycast = () => {};
+    entry.mesh.add(overlay);
+    state.overlays.push({ parent: entry.mesh, mesh: overlay, material: overlayMaterial });
+    state.pulseOverlays.push(overlayMaterial);
+  }
+
+  state.active = true;
+  state.matched = targets.length;
+  return targets.length;
 }
 
 function prefersReducedMotion(): boolean {
@@ -162,7 +305,12 @@ function ToolButton({ tip, onClick, children, active, disabled }: ToolButtonProp
   );
 }
 
-export function ModelViewer({ model }: ModelViewerProps) {
+export function ModelViewer({
+  model,
+  highlightKeys = EMPTY_HIGHLIGHT_KEYS,
+  highlightLabel = null,
+  onClearHighlight,
+}: ModelViewerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -179,6 +327,7 @@ export function ModelViewer({ model }: ModelViewerProps) {
   const [activeClip, setActiveClip] = useState(0);
   const [isPlaying, setIsPlaying] = useState(() => !prefersReducedMotion());
   const [progress, setProgress] = useState(0);
+  const [highlightedCount, setHighlightedCount] = useState(0);
 
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -190,6 +339,8 @@ export function ModelViewer({ model }: ModelViewerProps) {
   const wireframeRef = useRef(wireframe);
   const showGridRef = useRef(showGrid);
   const autoRotateRef = useRef(autoRotate);
+  const highlightStateRef = useRef<HighlightState | null>(null);
+  const highlightKeysRef = useRef(highlightKeys);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const floorRef = useRef<THREE.Mesh | null>(null);
   const initialViewRef = useRef<{ position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
@@ -324,6 +475,7 @@ export function ModelViewer({ model }: ModelViewerProps) {
           modelRef.current = root;
 
           let meshCount = 0;
+          const meshEntries: MeshEntry[] = [];
           root.traverse((child) => {
             const mesh = child as THREE.Mesh;
             if (mesh.isMesh) {
@@ -337,8 +489,21 @@ export function ModelViewer({ model }: ModelViewerProps) {
                   material.shadowSide = THREE.FrontSide;
                 }
               }
+
+              // GLTFLoader records which glTF mesh / primitive each Mesh came from.
+              const association = gltf.parser.associations.get(mesh);
+              if (association && typeof association.meshes === 'number') {
+                meshEntries.push({
+                  mesh,
+                  key: `${association.meshes}:${association.primitives ?? 0}`,
+                  original: mesh.material,
+                });
+              }
             }
           });
+
+          const highlightState = createHighlightState(meshEntries);
+          highlightStateRef.current = highlightState;
 
           scene.add(root);
           root.updateMatrixWorld(true);
@@ -447,6 +612,9 @@ export function ModelViewer({ model }: ModelViewerProps) {
           }
 
           setIsEmpty(meshCount === 0);
+          setHighlightedCount(
+            applyHighlight(highlightState, highlightKeysRef.current, wireframeRef.current),
+          );
 
           let previousTime = performance.now();
           let elapsed = 0;
@@ -463,6 +631,18 @@ export function ModelViewer({ model }: ModelViewerProps) {
               mixerRef.current.update(playingRef.current ? delta : 0);
             }
             controls?.update(delta);
+
+            const highlight = highlightStateRef.current;
+            if (highlight?.active) {
+              const wave = 0.5 + 0.5 * Math.sin(elapsed * 4.4 - Math.PI / 2);
+              for (const material of highlight.pulseMaterials) {
+                material.emissiveIntensity = 0.74 + wave * 0.56;
+              }
+              for (const material of highlight.pulseOverlays) {
+                material.opacity = 0.22 + wave * 0.2;
+              }
+            }
+
             renderer.render(scene, camera);
 
             if (elapsed - lastProgressPush > 0.08) {
@@ -503,6 +683,8 @@ export function ModelViewer({ model }: ModelViewerProps) {
       controls?.dispose();
       mixer?.stopAllAction();
       if (mixer && modelRoot) mixer.uncacheRoot(modelRoot);
+      if (highlightStateRef.current) clearHighlightState(highlightStateRef.current);
+      highlightStateRef.current = null;
       if (modelRoot) disposeObject3D(modelRoot);
       if (grid) {
         grid.geometry.dispose();
@@ -544,8 +726,20 @@ export function ModelViewer({ model }: ModelViewerProps) {
 
   useEffect(() => {
     wireframeRef.current = wireframe;
+    const state = highlightStateRef.current;
+    if (state) clearHighlightState(state);
     applyWireframe(modelRef.current, wireframe);
+    if (state) {
+      setHighlightedCount(applyHighlight(state, highlightKeysRef.current, wireframe));
+    }
   }, [wireframe]);
+
+  useEffect(() => {
+    highlightKeysRef.current = highlightKeys;
+    const state = highlightStateRef.current;
+    if (!state) return;
+    setHighlightedCount(applyHighlight(state, highlightKeys, wireframeRef.current));
+  }, [highlightKeys]);
 
   useEffect(() => {
     showGridRef.current = showGrid;
@@ -568,6 +762,42 @@ export function ModelViewer({ model }: ModelViewerProps) {
     if (!camera || !controls || !view) return;
     camera.position.copy(view.position);
     controls.target.copy(view.target);
+    controls.update();
+  }, []);
+
+  // Frames the selected part using the current viewing direction.
+  const focusHighlight = useCallback(() => {
+    const state = highlightStateRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!state || !state.active || state.targetMeshes.length === 0 || !camera || !controls) return;
+
+    const box = new THREE.Box3();
+    let hasBox = false;
+    for (const mesh of state.targetMeshes) {
+      const partBox = new THREE.Box3().setFromObject(mesh);
+      if (partBox.isEmpty()) continue;
+      box.union(partBox);
+      hasBox = true;
+    }
+    if (!hasBox) return;
+
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1e-4);
+    const viewDir = camera.position.clone().sub(controls.target);
+    if (viewDir.lengthSq() < 1e-10) viewDir.set(1.0, 0.52, 1.35);
+    viewDir.normalize();
+
+    const distance = computeFitDistance(box, center, viewDir, camera, 0.52);
+    camera.near = Math.min(camera.near, Math.max(distance / 120, 0.0001));
+    camera.far = Math.max(camera.far, distance * 30);
+    camera.position.copy(center).addScaledVector(viewDir, distance);
+    camera.updateProjectionMatrix();
+
+    controls.target.copy(center);
+    controls.minDistance = Math.min(controls.minDistance, maxDim * 0.08);
+    controls.maxDistance = Math.max(controls.maxDistance, distance * 6);
     controls.update();
   }, []);
 
@@ -628,7 +858,7 @@ export function ModelViewer({ model }: ModelViewerProps) {
 
   return (
     <div className={`viewer-panel ${isFullscreen ? 'is-fullscreen' : ''}`} ref={panelRef}>
-      <div className="viewer-stage">
+      <div className={`viewer-stage ${clips.length > 0 ? 'has-anim' : ''}`}>
         <div className="viewer-canvas-wrap" ref={containerRef} />
 
         {status === 'loading' && (
@@ -668,6 +898,37 @@ export function ModelViewer({ model }: ModelViewerProps) {
 
         {ready && (
           <>
+            {highlightedCount > 0 && highlightLabel && (
+              <div className="viewer-focus-badge" role="status" aria-live="polite">
+                <span className="focus-badge-dot" aria-hidden="true" />
+                <span className="focus-badge-copy">
+                  <span className="focus-badge-kicker">已高亮</span>
+                  <span className="focus-badge-label" title={highlightLabel}>
+                    {highlightLabel}
+                  </span>
+                </span>
+                <span className="focus-badge-count">{highlightedCount} 个网格</span>
+                <button
+                  type="button"
+                  className="focus-badge-btn"
+                  onClick={focusHighlight}
+                  title="将镜头聚焦到该部件"
+                >
+                  <Crosshair size={13} strokeWidth={2} />
+                  <span>聚焦</span>
+                </button>
+                <button
+                  type="button"
+                  className="focus-badge-close"
+                  onClick={onClearHighlight}
+                  title="清除高亮（Esc）"
+                  aria-label="清除高亮"
+                >
+                  <X size={14} strokeWidth={2.2} />
+                </button>
+              </div>
+            )}
+
             <div className="viewer-topline">
               <div className="viewer-tag" title={model.fileName}>
                 <span className="live-dot" aria-hidden="true" />

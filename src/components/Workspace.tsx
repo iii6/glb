@@ -1,8 +1,10 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, FolderOpen } from 'lucide-react';
 import { Brand } from './Brand';
 import { ModelViewer } from './ModelViewer';
 import { CodePanel } from './CodePanel';
 import { formatBytes } from '../lib/glb';
+import { buildJsonLineIndex, resolveInspectPrimitiveKeys, type InspectTarget } from '../lib/inspect';
 import type { LoadedModel } from '../types';
 
 interface WorkspaceProps {
@@ -14,6 +16,37 @@ interface WorkspaceProps {
 export function Workspace({ model, onPickFile, onGoHome }: WorkspaceProps) {
   const { parsed } = model;
   const gltfVersion = parsed.json.asset?.version ?? '2.0';
+
+  const [selectedTarget, setSelectedTarget] = useState<InspectTarget | null>(null);
+
+  const jsonIndex = useMemo(
+    () => buildJsonLineIndex(parsed.json, parsed.jsonText),
+    [parsed],
+  );
+
+  const highlightKeys = useMemo(
+    () =>
+      selectedTarget
+        ? resolveInspectPrimitiveKeys(parsed.json, selectedTarget)
+        : new Set<string>(),
+    [parsed, selectedTarget],
+  );
+
+  const handleSelectTarget = useCallback((target: InspectTarget) => {
+    setSelectedTarget((current) => (current && current.key === target.key ? null : target));
+  }, []);
+
+  const clearTarget = useCallback(() => setSelectedTarget(null), []);
+
+  // Esc clears the highlight while a component is selected.
+  useEffect(() => {
+    if (!selectedTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedTarget(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedTarget]);
 
   return (
     <div className="workspace">
@@ -59,10 +92,22 @@ export function Workspace({ model, onPickFile, onGoHome }: WorkspaceProps) {
 
       <main className="workspace-main">
         <section className="viewer-column" aria-label="3D 模型预览">
-          <ModelViewer model={model} />
+          <ModelViewer
+            model={model}
+            highlightKeys={highlightKeys}
+            highlightLabel={selectedTarget?.label ?? null}
+            onClearHighlight={clearTarget}
+          />
         </section>
         <section className="code-column" aria-label="解析代码与结构">
-          <CodePanel model={model} />
+          <CodePanel
+            model={model}
+            jsonIndex={jsonIndex}
+            selectedTarget={selectedTarget}
+            highlightCount={highlightKeys.size}
+            onSelectTarget={handleSelectTarget}
+            onClearTarget={clearTarget}
+          />
         </section>
       </main>
     </div>
